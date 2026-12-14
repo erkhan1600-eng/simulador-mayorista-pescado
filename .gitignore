@@ -1,0 +1,13 @@
+# Entorno virtual
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.pyc
+
+# Secretos de Streamlit y configuración local
+.streamlit/secrets.toml
+.env
+.claude/
