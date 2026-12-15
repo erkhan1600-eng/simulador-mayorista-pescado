@@ -6,7 +6,9 @@ import streamlit as st
 CARPETA = Path(__file__).parent
 KM_LIMITE = 5
 ROJO = "#d62728"
+VERDE = "#2ca02c"
 AZUL = "#1f77b4"
+AMARILLO = "#ffd700"
 
 st.set_page_config(
     page_title="¿Dónde pongo el próximo mayorista de pescado?",
@@ -24,7 +26,6 @@ def cargar_datos():
     return unidades, mayoristas, sitios, km_sitios
 
 
-# sitios y km_sitios se usarán en los siguientes pasos del simulador.
 unidades, mayoristas, sitios, km_sitios = cargar_datos()
 
 st.title("¿Dónde pongo el próximo mayorista de pescado?")
@@ -35,35 +36,72 @@ radio_km = st.slider(
     max_value=30,
     value=KM_LIMITE,
 )
-lejanas = unidades[unidades["km_carretera"] >= radio_km]
-
-col_personas, col_unidades = st.columns(2)
-col_personas.metric(
-    "Personas ocupadas en unidades lejos de un mayorista",
-    f"{lejanas['personal_est'].sum():,}",
+unidades_por_sitio = sitios.set_index("sitio")["unidades"]
+sitio = st.selectbox(
+    "Sitio donde colocar el mayorista nuevo",
+    sitios["sitio"],
+    format_func=lambda s: f"{s} ({unidades_por_sitio[s]:,} unidades)",
 )
-col_unidades.metric(
-    "Unidades lejos de un mayorista",
-    f"{len(lejanas):,} de {len(unidades):,}",
+
+# Distancia de cada unidad al sitio elegido; la nueva es la menor entre
+# el mayorista actual más cercano y el mayorista nuevo.
+km_al_sitio = (
+    km_sitios.loc[km_sitios["sitio"] == sitio, ["id", "km_carretera"]]
+    .rename(columns={"km_carretera": "km_sitio"})
+)
+datos = unidades.merge(km_al_sitio, on="id", how="left", validate="one_to_one")
+datos["km_nuevo"] = datos[["km_carretera", "km_sitio"]].min(axis=1)
+
+lejos_hoy = datos["km_carretera"] >= radio_km
+lejos_con_nuevo = datos["km_nuevo"] >= radio_km
+acercadas = lejos_hoy & ~lejos_con_nuevo
+
+personas_hoy = datos.loc[lejos_hoy, "personal_est"].sum()
+personas_con_nuevo = datos.loc[lejos_con_nuevo, "personal_est"].sum()
+personas_acercadas = datos.loc[acercadas, "personal_est"].sum()
+
+col_hoy, col_nuevo, col_acercadas = st.columns(3)
+col_hoy.metric(
+    "Personas lejos hoy",
+    f"{personas_hoy:,}",
+    help=f"{lejos_hoy.sum():,} de {len(datos):,} unidades",
+)
+col_nuevo.metric(
+    "Personas lejos con el mayorista nuevo",
+    f"{personas_con_nuevo:,}",
+    delta=f"{-personas_acercadas:,}" if personas_acercadas else None,
+    delta_color="inverse",
+    help=f"{lejos_con_nuevo.sum():,} de {len(datos):,} unidades",
+)
+col_acercadas.metric(
+    "Personas que acercaste",
+    f"{personas_acercadas:,}",
+    help=f"{acercadas.sum():,} unidades",
 )
 
 st.markdown(
-    f":red[●] Unidades a {radio_km} km o más ({len(lejanas):,})"
-    f" &nbsp;&nbsp; :blue[●] Mayoristas de pescado ({len(mayoristas):,})"
+    f":red[●] Siguen lejos ({lejos_con_nuevo.sum():,} unidades)"
+    f" &nbsp;&nbsp; :green[●] Acercaste ({acercadas.sum():,} unidades)"
+    f" &nbsp;&nbsp; :blue[●] Mayoristas actuales ({len(mayoristas):,})"
+    " &nbsp;&nbsp; :yellow[●] Mayorista nuevo"
 )
 
-# Los mayoristas van al final para que se dibujen encima de las unidades.
+# El orden decide qué se dibuja encima. El mayorista nuevo va primero y más
+# grande, como un halo, para no tapar las unidades que acerca en su localidad.
+sitio_elegido = sitios.loc[sitios["sitio"] == sitio, ["lat", "lon"]]
 puntos = pd.concat(
     [
-        lejanas[["lat", "lon"]].assign(color=ROJO),
-        mayoristas[["lat", "lon"]].assign(color=AZUL),
+        sitio_elegido.assign(color=AMARILLO, tamano=3000),
+        datos.loc[lejos_con_nuevo, ["lat", "lon"]].assign(color=ROJO, tamano=400),
+        datos.loc[acercadas, ["lat", "lon"]].assign(color=VERDE, tamano=400),
+        mayoristas[["lat", "lon"]].assign(color=AZUL, tamano=400),
     ],
     ignore_index=True,
 )
-st.map(puntos, latitude="lat", longitude="lon", color="color", size=400)
+st.map(puntos, latitude="lat", longitude="lon", color="color", size="tamano")
 
 st.caption(
     "Personas ocupadas: estimación con el punto medio del rango de personal del "
-    "DENUE. Fuentes: DENUE, INEGI (corte 25/11/2026). Distancias por la ruta más corta "
-    "sobre la Red Nacional de Caminos 2025, INEGI."
+    "DENUE. Fuentes: DENUE, INEGI (corte 25/11/2026). Distancias por la ruta más "
+    "corta sobre la Red Nacional de Caminos 2025, INEGI."
 )
